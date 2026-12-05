@@ -1,0 +1,18 @@
+{
+  "description": "Example 4m x 3m closed-loop rectangular room path and surveyed ArUco marker coordinates (metres).",
+  "path_waypoints_m": [
+    [0.0, 0.0],
+    [0.0, 4.0],
+    [3.0, 4.0],
+    [3.0, 0.0],
+    [0.0, 0.0]
+  ],
+  "markers_m": {
+    "0": {"x": 0.0, "y": 1.5},
+    "1": {"x": 0.0, "y": 3.8},
+    "2": {"x": 1.5, "y": 4.2},
+    "3": {"x": 3.2, "y": 2.5},
+    "4": {"x": 3.2, "y": 0.5},
+    "5": {"x": 1.5, "y": -0.2}
+  }
+}

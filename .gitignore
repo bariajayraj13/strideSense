@@ -1,7 +1,36 @@
-.gradle/
-**/build/
-.idea/
+# Android Studio / Gradle local build artifacts (never commit these!)
 local.properties
-*.iml
+.gradle/
+build/
+app/build/
 captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Keep Gradle Wrapper so anyone cloning can build cleanly
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+
+# Keep pre-built APK in releases/ if you choose to commit one for viva backup
+*.apk
+*.aab
+!releases/*.apk
+
+# Python / Evaluation cache
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# OS junk
 .DS_Store
+Thumbs.db
+desktop.ini

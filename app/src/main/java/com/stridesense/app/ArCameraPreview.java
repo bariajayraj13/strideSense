@@ -1,54 +1,67 @@
 package com.stridesense.app;
 
 import android.content.Context;
+import android.media.Image;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.Display;
-import android.view.Surface;
 import android.view.WindowManager;
-import com.google.ar.core.AugmentedImage;
 import com.google.ar.core.Camera;
+import com.google.ar.core.CameraIntrinsics;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
 import com.google.ar.core.Pose;
 import com.google.ar.core.Session;
 import com.google.ar.core.TrackingState;
 import com.google.ar.core.exceptions.CameraNotAvailableException;
+import com.google.ar.core.exceptions.NotYetAvailableException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
-/** ARCore-owned camera texture and Java pose/registered-image callbacks. */
+/**
+ * ARCore-owned camera preview + OpenCV ArUco detector pipeline.
+ * Runs OpenCV ArUco detection & PnP pose estimation directly on ARCore CPU camera frames
+ * using calibrated camera intrinsics.
+ */
 final class ArCameraPreview extends GLSurfaceView implements GLSurfaceView.Renderer {
     interface Listener { void onFrame(PoseUpdate update); }
-    static final class MarkerObservation {
-        final String name;
-        final double x, y, z, yaw;
-        MarkerObservation(String name, Pose pose) {
-            this.name = name;
-            float[] t = pose.getTranslation(), q = pose.getRotationQuaternion();
-            x = t[0]; y = t[1]; z = t[2]; yaw = yaw(q);
-        }
-    }
+
     static final class PoseUpdate {
         final boolean tracking;
-        final double x, y, z, yaw;
-        final List<MarkerObservation> markers;
-        PoseUpdate(boolean tracking, double x, double y, double z, double yaw, List<MarkerObservation> markers) {
-            this.tracking = tracking; this.x = x; this.y = y; this.z = z; this.yaw = yaw; this.markers = markers;
+        final long timestampNs;
+        final double x, y, z, yaw, pitchDeg;
+        final float fps;
+        final boolean arucoAttempted;
+        final List<ArucoTracker.Detection> markers;
+
+        PoseUpdate(boolean tracking, long timestampNs, double x, double y, double z,
+                   double yaw, double pitchDeg, float fps, boolean arucoAttempted,
+                   List<ArucoTracker.Detection> markers) {
+            this.tracking = tracking;
+            this.timestampNs = timestampNs;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.yaw = yaw;
+            this.pitchDeg = pitchDeg;
+            this.fps = fps;
+            this.arucoAttempted = arucoAttempted;
+            this.markers = markers;
         }
     }
 
     private volatile Session session;
     private Session attachedSession;
+    private volatile ArucoTracker arucoTracker;
+    private volatile CameraCalibration calibration;
     private final Listener listener;
     private final FloatBuffer vertices = floatBuffer(new float[]{-1,-1, 1,-1, -1,1, 1,1});
     private final FloatBuffer ndc = floatBuffer(new float[]{-1,-1, 1,-1, -1,1, 1,1});
@@ -57,6 +70,9 @@ final class ArCameraPreview extends GLSurfaceView implements GLSurfaceView.Rende
     private int textureId, program, positionHandle, texCoordHandle, samplerHandle;
     private int viewWidth, viewHeight;
     private long lastCallbackMs;
+    private long fpsWindowStartMs;
+    private int fpsFrameCount;
+    private float currentFps;
 
     ArCameraPreview(Context context, Listener listener) { this(context, null, listener); }
     ArCameraPreview(Context context, AttributeSet attrs, Listener listener) {
@@ -72,6 +88,11 @@ final class ArCameraPreview extends GLSurfaceView implements GLSurfaceView.Rende
     void setTrackingSession(Session session) {
         this.session = session;
         if (textureId != 0) queueEvent(() -> attachCameraTexture(session));
+    }
+
+    void setArucoPipeline(ArucoTracker tracker, CameraCalibration calibration) {
+        this.arucoTracker = tracker;
+        this.calibration = calibration;
     }
 
     @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {
@@ -110,22 +131,55 @@ final class ArCameraPreview extends GLSurfaceView implements GLSurfaceView.Rende
             frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndc,
                     Coordinates2d.TEXTURE_NORMALIZED, textureCoords);
             drawBackground();
+
             long now = SystemClock.elapsedRealtime();
+            if (fpsWindowStartMs == 0) fpsWindowStartMs = now;
+            fpsFrameCount++;
+            if (now - fpsWindowStartMs >= 1000) {
+                currentFps = fpsFrameCount * 1000f / (now - fpsWindowStartMs);
+                fpsFrameCount = 0;
+                fpsWindowStartMs = now;
+            }
+
+            // Throttle SLAM + OpenCV ArUco callback to ~10 Hz to keep camera preview smooth
             if (now - lastCallbackMs >= 100) {
                 lastCallbackMs = now;
                 Camera camera = frame.getCamera();
                 if (camera.getTrackingState() == TrackingState.TRACKING) {
                     Pose pose = camera.getPose();
                     float[] t = pose.getTranslation();
-                    List<MarkerObservation> markerList = new ArrayList<>();
-                    Collection<AugmentedImage> images = active.getAllTrackables(AugmentedImage.class);
-                    for (AugmentedImage image : images) {
-                        if (image.getTrackingState() == TrackingState.TRACKING)
-                            markerList.add(new MarkerObservation(image.getName(), image.getCenterPose()));
+                    float[] q = pose.getRotationQuaternion();
+                    CameraCalibration cal = calibration;
+                    if (cal != null && !cal.useCustomCalibration) {
+                        CameraIntrinsics intr = camera.getImageIntrinsics();
+                        cal.updateFromArCore(intr.getFocalLength(), intr.getPrincipalPoint(), intr.getImageDimensions());
                     }
-                    listener.onFrame(new PoseUpdate(true, t[0], t[1], t[2], yaw(pose.getRotationQuaternion()), markerList));
+
+                    List<ArucoTracker.Detection> markerList = new ArrayList<>();
+                    boolean attempted = false;
+                    ArucoTracker tracker = arucoTracker;
+                    if (tracker != null && cal != null) {
+                        Image cpuImage = null;
+                        try {
+                            cpuImage = frame.acquireCameraImage();
+                            attempted = true;
+                            markerList = tracker.detectAndEstimate(cpuImage, pose, cal);
+                        } catch (NotYetAvailableException ignored) {
+                            // CPU image not ready on this frame
+                        } catch (Exception ignored) {
+                            // Ignore transient OpenCV/image exceptions
+                        } finally {
+                            if (cpuImage != null) cpuImage.close();
+                        }
+                    }
+
+                    listener.onFrame(new PoseUpdate(
+                            true, frame.getTimestamp(),
+                            t[0], t[1], t[2], yaw(q), pitchDegrees(q),
+                            currentFps, attempted, markerList
+                    ));
                 } else {
-                    listener.onFrame(new PoseUpdate(false, 0, 0, 0, 0, new ArrayList<>()));
+                    listener.onFrame(new PoseUpdate(false, frame.getTimestamp(), 0, 0, 0, 0, 0, currentFps, false, new ArrayList<>()));
                 }
             }
         } catch (CameraNotAvailableException | IllegalStateException ignored) {
@@ -139,7 +193,7 @@ final class ArCameraPreview extends GLSurfaceView implements GLSurfaceView.Rende
         long now = SystemClock.elapsedRealtime();
         if (now - lastCallbackMs >= 500) {
             lastCallbackMs = now;
-            listener.onFrame(new PoseUpdate(false, 0, 0, 0, 0, new ArrayList<>()));
+            listener.onFrame(new PoseUpdate(false, 0L, 0, 0, 0, 0, 0, currentFps, false, new ArrayList<>()));
         }
     }
 
@@ -189,10 +243,19 @@ final class ArCameraPreview extends GLSurfaceView implements GLSurfaceView.Rende
         return shader;
     }
 
-    private static float yaw(float[] q) {
+    private static double yaw(float[] q) {
         double x = q[0], y = q[1], z = q[2], w = q[3];
-        return (float) Math.atan2(2.0 * (w * y + x * z), 1.0 - 2.0 * (y * y + z * z));
+        return Math.atan2(2.0 * (w * y + x * z), 1.0 - 2.0 * (y * y + z * z));
     }
+
+    private static double pitchDegrees(float[] q) {
+        double x = q[0], y = q[1], z = q[2], w = q[3];
+        // Forward vector in ARCore camera frame is (0, 0, -1)
+        double fwdY = -(2.0 * (y * z + w * x));
+        double clamped = Math.max(-1.0, Math.min(1.0, fwdY));
+        return Math.toDegrees(Math.asin(clamped));
+    }
+
     private static FloatBuffer floatBuffer(float[] values) {
         FloatBuffer b = ByteBuffer.allocateDirect(values.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         b.put(values).position(0); return b;

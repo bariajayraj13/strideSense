@@ -1,49 +1,37 @@
-# StrideSense Java
+# StrideSense IE415 — Visual–Inertial SLAM with OpenCV ArUco Fiducial Anchors
 
-StrideSense is an Android Studio Java app for recording a relative indoor walking path. It shows a live camera preview, a top-down route map, step and distance estimates, detected printed landmarks, local session save/load, and CSV/JSON export.
+Upgraded Android Studio (Java) project implementing **Architecture A (Mobile System)** for **IE415: Control of Autonomous Systems**.
 
-## Tracking used
+## What Was Upgraded for IE415
+1. **OpenCV 4.12.0 ArUco Detection & 6-DoF PnP (`ArucoTracker.java`)**:
+   - Uses official Maven Central `org.opencv:opencv:4.12.0` (`OpenCVLoader.initLocal()`, `Objdetect.DICT_4X4_50`).
+   - Detects 10 printable ArUco markers (`IDs 0–9`, 120 mm square) from ARCore's CPU YUV camera image and estimates camera-to-marker pose $^{C_k}T_{M_i}$ using `Calib3d.solvePnP(..., SOLVEPNP_IPPE_SQUARE)`.
+   - Converts OpenCV camera coordinates ($+X$ right, $+Y$ down, $+Z$ forward) to ARCore camera coordinates ($+X$ right, $+Y$ up, $-Z$ forward) via $R_{\text{ar}\leftarrow\text{cv}} = \text{diag}(1, -1, -1)$, and rejects noisy detections with reprojection error $> 4.5\text{ px}$.
+2. **Camera Calibration (`CameraCalibration.java` + `tools/calibrate_camera.py`)**:
+   - Uses ARCore factory `CameraIntrinsics` by default, or custom OpenCV chessboard calibration parameters $(f_x, f_y, c_x, c_y, k_1, k_2)$ entered via the **CAMERA CAL** button.
+3. **Synchronized Raw IMU Logging (`ImuLogger.java`)**:
+   - Logs hardware-timestamped (`CLOCK_MONOTONIC` ns) Accelerometer and Gyroscope streams synchronized with ARCore camera frame timestamps.
+4. **2D SE(2) Pose-Graph Loop Closure & Repeat-Run Relocalization (`SlamGraphOptimizer.java`)**:
+   - Jointly optimizes platform keyframes $X_k$ and ArUco landmarks $L_i$ on marker re-observation, reporting pre/post loop-closure residual (m).
+   - **LOAD MAP (RELOC)** loads a previously saved session's ArUco map as fixed anchors `[A]` and relocalizes a new run on first marker sighting, recording relocalization time (ms) and error (m).
+5. **Baseline Mode & Outlier Jump Fix (`MainActivity.java`, `TrajectoryView.java`)**:
+   - Toggle between **`SLAM: VIO+ArUco`** and **`BASE: VIO ONLY`**. In SLAM mode, both the raw VIO baseline (dashed) and ArUco-corrected trajectory (mint) are drawn live and exported together.
+   - Fixes the single-frame velocity-spike bug and warns when the phone is tilted straight down at the floor (`pitch < -55°`).
+6. **Quantitative Evaluation (`tools/evaluate_slam.py`)**:
+   - Computes all Section 9 metrics (path length, closed-loop endpoint drift, drift/m, ground-truth RMSE, loop-closure residual, marker pose error, relocalization error/time, detection rate, FPS) and generates comparison plots.
 
-- **ARCore visual-inertial tracking** is the preferred mode. ARCore combines camera imagery and phone motion sensors to estimate the camera pose within a local coordinate frame. The route is relative to the place and direction where a recording starts.
-- **Printed image landmarks** are four reference images registered with ARCore Augmented Images. The app places a gold pin on the map the first time it sees a card. Seeing that same card again during a recording applies a small, smoothed positional correction to the route. Print PRINT-MARKERS-A4.pdf on A4 at Actual size / 100%; each square is 85 mm wide.
-- **Sensor PDR fallback** uses the phone step detector (or a basic accelerometer threshold) and rotation-vector heading. Its distance uses a user-calibrated average step length and will drift more than ARCore.
+## Build APK in Android Studio
+1. Extract the ZIP to a clean folder (e.g., `C:\Users\YourName\AndroidStudioProjects\StrideSenseIE415`).
+2. Open the folder in Android Studio and let Gradle sync (downloads `com.google.ar:core:1.56.0` and `org.opencv:opencv:4.12.0` from Maven Central).
+3. Go to **Build > Build Bundle(s) / APK(s) > Build APK(s)** (or run `.\gradlew.bat assembleDebug`).
+4. Install `app\build\outputs\apk\debug\app-debug.apk` onto your ARCore-supported Android phone.
 
-This app recognizes the four included printed image targets. It does not recognize arbitrary household objects, run ORB-SLAM3, produce a surveyed floorplan, or guarantee a particular accuracy. ARCore support varies by device. Low light, blank walls, fast movement, motion blur, changing the phone's orientation, and long routes can reduce tracking quality. Camera frames are processed locally and are not saved by the app.
-
-## Open and build in Android Studio on Windows
-
-1. Extract the ZIP to a normal folder, for example C:\Users\YourName\AndroidStudioProjects\StrideSenseJava.
-2. Open Android Studio and choose Open. Select the extracted StrideSenseJava folder (the folder containing settings.gradle and gradlew.bat).
-3. Allow Gradle sync to finish. Install Android SDK Platform 35 if Android Studio asks.
-4. To make a debug APK, choose Build > Build Bundle(s) / APK(s) > Build APK(s).
-5. When Android Studio reports the build succeeded, choose Locate. The APK is at app\build\outputs\apk\debug\app-debug.apk.
-6. To run directly, connect an Android phone with USB debugging enabled, select it in the device menu, then press the green Run button.
-
-The project uses Java 17 source compatibility, Android Gradle Plugin 8.13.2, Gradle 8.14.6, Android SDK 35, and ARCore 1.56.0. Gradle may download Android/ARCore dependencies on the first sync, so an internet connection is needed for that first setup.
-
-## Install and try it on a phone
-
-1. Use an ARCore-supported Android phone with a rear camera and Google Play Services for AR installed and updated. Check Google's supported-device list if the app reports ARCore is unavailable.
-2. Grant camera permission. The camera preview should say ARCore visual tracking after it finds the room.
-3. Print and cut the four marker cards from PRINT-MARKERS-A4.pdf. In the printer dialog select A4 and Actual size / 100%, with Fit to page off. Check that a square measures 8.5 cm across.
-4. In a well-lit room, start a route. Walk slowly and keep some room detail in the camera view. Point the camera at each marker until its gold pin and ID appear on the map. Revisit a marker to exercise the map re-alignment feature.
-5. Stop and save the route. Use Load, CSV, or JSON to check the saved session. The export picker lets you choose where to write the file.
-6. For a simple accuracy check, walk a short rectangle whose side lengths you measured with a tape measure, then compare the route's proportions and endpoint. Repeat in good light with visible markers. Results are device and room dependent; this is a demonstration tracker, not a measurement instrument.
-
-If ARCore is unsupported or cannot start, the app uses a camera-only preview and labels the path as sensor dead-reckoning. Use Calibrate PDR after walking a measured distance and counting your steps to improve that fallback distance estimate. Calibration does not affect ARCore mode.
-
-## Project layout
-
-- app/src/main/java/com/stridesense/app/ — all Android application logic in Java
-- app/src/main/assets/markers/ — the four ARCore reference target images
-- PRINT-MARKERS-A4.pdf — ready-to-print landmark sheet
-- app/build.gradle — Android and ARCore dependencies
-- gradlew.bat and gradle/wrapper/ — Gradle wrapper for Windows
-
-## Build from a Windows terminal
-
-From the project folder, run:
-
-    .\gradlew.bat assembleDebug
-
-The generated debug APK is app\build\outputs\apk\debug\app-debug.apk.
+## Running the 5 IE415 Experiments
+1. Print **`PRINT-ARUCO-10-MARKERS-A4.pdf`** on A4 at **100% / Actual Size** (verify the 100 mm scale bar with a ruler; each black ArUco square must be **120 mm**).
+2. Tape 6–10 markers flat on room walls at chest/eye height (1.2–1.6 m) and measure their coordinates for ground truth.
+3. Hold the phone **upright facing walls and markers** (never straight down at the floor).
+4. Run **Simple path**, **Marker-loss path**, **Closed-loop path**, **Repeat run** (Save Run 1 -> tap **LOAD MAP (RELOC)** -> Start Run 2), and **Difficult condition** (dim light / fast motion / partial occlusion).
+5. Tap **JSON** to export each run, copy to your laptop, and run:
+   ```bash
+   python3 tools/evaluate_slam.py ie415_slam_YYYYMMDD_HHMMSS.json --gt tools/sample_ground_truth.json
+   ```
