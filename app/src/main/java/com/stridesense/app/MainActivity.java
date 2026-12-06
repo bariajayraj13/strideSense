@@ -600,6 +600,9 @@ public final class MainActivity extends Activity {
             currentSession.endedAtMs = System.currentTimeMillis();
         }
         statusLine.setText("Session stopped · Save or export JSON/CSV for evaluation");
+        if (imuLogger.getDroppedCount() > 0) {
+            toast("IMU buffer filled: " + imuLogger.getDroppedCount() + " late samples were not stored (run longer than ~10 min)");
+        }
         refreshStats();
         updateMap();
     }

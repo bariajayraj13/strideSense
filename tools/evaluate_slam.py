@@ -94,6 +94,8 @@ def evaluate(session_path, gt_path=None, out_dir=None):
     print("=" * 64)
     print(f"IE415 SLAM EVALUATION REPORT: {os.path.basename(session_path)}")
     print("=" * 64)
+    if data.get("synthetic"):
+        print("*** SYNTHETIC (simulated) SESSION - algorithm validation only, not a real experiment ***")
     print(f"Tracking Mode              : {data.get('trackingMode', 'unknown')}")
     print(f"Duration                   : {data.get('durationMs', 0) / 1000.0:.2f} s  ({len(pts)} keyframes)")
     print(f"Synchronized IMU Samples   : {data.get('imuSampleCount', len(data.get('imuSamples', [])))}")
@@ -106,6 +108,7 @@ def evaluate(session_path, gt_path=None, out_dir=None):
     print(f"{'Total Path Length (m)':<32} {raw_dist:>14.3f} {slam_dist:>14.3f}")
     print(f"{'Closed-Loop Endpoint Drift (m)':<32} {raw_end:>14.3f} {slam_end:>14.3f}")
     print(f"{'Drift per Metre (m/m)':<32} {raw_dpm:>14.4f} {slam_dpm:>14.4f}")
+    print("(Endpoint drift and drift/m are only meaningful for paths that end where they started.)")
     print("-" * 64)
     print(f"Loop Closures Triggered    : {data.get('loopClosureCount', 0)}")
     print(f"Last LC Residual Before    : {data.get('lastResidualBeforeM', 0.0):.4f} m")
@@ -127,6 +130,8 @@ def evaluate(session_path, gt_path=None, out_dir=None):
             print(f"{'GT Path Error RMSE (m)':<32} {r_rmse:>14.3f} {s_rmse:>14.3f}")
             print(f"{'GT Path Error Mean (m)':<32} {r_mean:>14.3f} {s_mean:>14.3f}")
             print(f"{'GT Path Error Max (m)':<32} {r_max:>14.3f} {s_max:>14.3f}")
+            print("(Error = distance to the nearest point of the true polyline, i.e. cross-track error; it ignores")
+            print(" along-track error. For a time-matched error use ground-truth positions sampled at known times.)")
 
         gt_markers = {int(k): v for k, v in gt.get("markers_m", {}).items()}
         if gt_markers and markers:

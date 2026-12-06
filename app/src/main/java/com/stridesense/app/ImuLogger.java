@@ -29,7 +29,9 @@ final class ImuLogger implements SensorEventListener {
         }
     }
 
-    private static final int MAX_BUFFERED_SAMPLES = 12_000;
+    // ~100 samples/s (accelerometer + gyroscope at SENSOR_DELAY_GAME) -> 60,000 samples is about 10 minutes.
+    // The old limit of 12,000 samples silently dropped everything after ~2 minutes.
+    private static final int MAX_BUFFERED_SAMPLES = 60_000;
 
     private final SensorManager manager;
     private final Sensor accelerometer;
@@ -38,6 +40,7 @@ final class ImuLogger implements SensorEventListener {
     private boolean running;
     private long startTimestampNs = -1L;
     private int accCount, gyroCount;
+    private int droppedCount;
     private long rateWindowStartNs;
     private int rateWindowSamples;
     private volatile float currentRateHz;
@@ -52,12 +55,15 @@ final class ImuLogger implements SensorEventListener {
     boolean hasGyroscope() { return gyroscope != null; }
     float getRateHz() { return currentRateHz; }
     int getTotalCount() { return accCount + gyroCount; }
+    /** Number of samples that arrived after the buffer was full (0 means nothing was lost). */
+    int getDroppedCount() { return droppedCount; }
 
     synchronized void start() {
         if (running) return;
         samples.clear();
         accCount = 0;
         gyroCount = 0;
+        droppedCount = 0;
         startTimestampNs = -1L;
         rateWindowStartNs = 0L;
         rateWindowSamples = 0;
@@ -106,6 +112,8 @@ final class ImuLogger implements SensorEventListener {
 
         if (samples.size() < MAX_BUFFERED_SAMPLES) {
             samples.add(new Sample(ts, elapsedMs, type, event.values[0], event.values[1], event.values[2]));
+        } else {
+            droppedCount++;
         }
     }
 

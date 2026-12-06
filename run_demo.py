@@ -9,9 +9,10 @@ Modes:
        python run_demo.py --replay datasets/ie415_slam_*.json --gt tools/sample_ground_truth.json
        python run_demo.py --replay datasets/ie415_slam_*.json --animate
 
-     Replays a mobile-recorded JSON session through the SE(2) Pose-Graph SLAM pipeline,
-     compares Raw VIO Baseline vs. VIO + ArUco SLAM, prints all Section 9 metrics,
-     and generates a 2-panel evaluation figure (ie415_slam_dashboard.png).
+     Loads a session JSON exported by the app (the optimisation already ran on the phone), compares the
+     Raw VIO Baseline against the VIO + ArUco SLAM trajectory stored in the file, prints the Section 9
+     metrics, and generates a 2-panel evaluation figure (ie415_slam_dashboard.png).
+     To re-run the optimiser itself on a PC, use sim/run_sim.sh (simulated walks).
 
   2. Live Webcam ArUco 6-DoF Pose Estimation (--webcam):
        python run_demo.py --webcam --marker-mm 120
@@ -46,7 +47,7 @@ except ImportError:
 
 
 # =============================================================================
-# 1. SE(2) POSE-GRAPH SLAM REPLAY ENGINE (mirrors SlamGraphOptimizer.java)
+# 1. DATASET REPLAY + EVALUATION (reads the trajectories/markers exported by the app)
 # =============================================================================
 
 def normalize_angle(a: float) -> float:
@@ -141,6 +142,8 @@ def run_replay(session_path: str, gt_path: str = None, out_dir: str = None, anim
     print(f"  IE415 VISUAL-INERTIAL ARUCO SLAM — EVALUATION & REPLAY REPORT")
     print("=" * 70)
     print(f"  Session File            : {os.path.basename(session_path)}")
+    if data.get("synthetic"):
+        print("  *** SYNTHETIC (simulated) SESSION - validates the algorithm, not a real room experiment ***")
     print(f"  Tracking Mode           : {data.get('trackingMode', 'unknown')}")
     print(f"  Duration / Keyframes    : {data.get('durationMs', 0) / 1000.0:.2f} s  ({len(pts)} keyframes)")
     print(f"  Average Runtime Rate    : {data.get('avgFps', 0.0):.1f} FPS")

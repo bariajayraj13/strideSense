@@ -18,10 +18,10 @@ captures/
 !gradle/wrapper/gradle-wrapper.jar
 !gradle/wrapper/gradle-wrapper.properties
 
-# Keep pre-built APK in releases/ if you choose to commit one for viva backup
+# Do NOT commit APKs (GitHub rejects files over 100 MB; the debug APK is ~140 MB).
+# Upload the APK as a GitHub *Release* asset instead.
 *.apk
 *.aab
-!releases/*.apk
 
 # Python / Evaluation cache
 __pycache__/
@@ -34,3 +34,6 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Simulation build output
+sim/build/
